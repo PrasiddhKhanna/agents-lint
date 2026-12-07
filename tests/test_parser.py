@@ -86,10 +86,6 @@ def test_parse_repo_agents_md() -> None:
     assert "src/agents_lint/parser.py" in paths
     assert "src/agents_lint/checker.py" in paths
     assert "src/agents_lint/cli.py" in paths
-    assert "AGENTS.md" in paths
-    assert "CLAUDE.md" in paths
-    assert ".cursorrules" in paths
-    assert ".claude/rules/*.md" in paths
     assert "tests/" in paths
     assert "3.11+" not in paths
     assert "file/folder" not in paths

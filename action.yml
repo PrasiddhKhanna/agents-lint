@@ -1,0 +1,24 @@
+name: "agents-lint"
+description: "Lint AI agent instruction files (AGENTS.md, CLAUDE.md) for dead paths and context bloat."
+
+inputs:
+  max-lines:
+    description: "Maximum line count before warning on context bloat"
+    required: false
+    default: "300"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+
+    - name: Install agents-lint
+      shell: bash
+      run: python -m pip install --no-cache-dir "${{ github.action_path }}"
+
+    - name: Run agents-lint
+      shell: bash
+      run: agents-lint check --max-lines "${{ inputs.max-lines }}"

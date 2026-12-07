@@ -1,7 +1,7 @@
 [project]
 name = "agents-lint"
 version = "0.1.0"
-description = "Add your description here"
+description = "Fast, zero-dependency linter for AI agent instruction files (AGENTS.md, CLAUDE.md)."
 readme = "README.md"
 authors = [
     { name = "Prasiddha Khanna", email = "khannaprasiddha1@gmail.com" }
