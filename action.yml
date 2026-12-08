@@ -6,6 +6,10 @@ inputs:
     description: "Maximum line count before warning on context bloat"
     required: false
     default: "300"
+  sarif-file:
+    description: "Optional path to write SARIF v2.1.0 output"
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -21,4 +25,9 @@ runs:
 
     - name: Run agents-lint
       shell: bash
-      run: agents-lint check --max-lines "${{ inputs.max-lines }}"
+      run: |
+        if [ -n "${{ inputs.sarif-file }}" ]; then
+          agents-lint check --max-lines "${{ inputs.max-lines }}" --sarif-file "${{ inputs.sarif-file }}"
+        else
+          agents-lint check --max-lines "${{ inputs.max-lines }}"
+        fi

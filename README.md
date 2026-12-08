@@ -6,7 +6,7 @@ When codebases evolve—files get renamed, scripts change, modules move—agent 
 
 - **Zero LLM tokens:** Pure static analysis of Markdown links, inline code, command invocations, and path tokens (ignoring fenced code blocks, URLs, flags, and versions).
 - **Zero runtime dependencies:** Python 3.11+ standard library only.
-- **Fast CI, auto-fix, & JSON output:** Exits `1` on errors, `0` on warnings or clean repos, auto-fixes moved paths with `agents-lint fix`, and emits structured JSON with `--json`.
+- **Fast CI, auto-fix, & structured output:** Exits `1` on errors, `0` on warnings or clean repos, auto-fixes moved paths with `agents-lint fix`, and emits JSON (`--json`) or SARIF v2.1.0 (`--sarif` / `--sarif-file`).
 
 ## Quickstart
 
@@ -26,6 +26,9 @@ agents-lint check
 agents-lint check --max-lines 200
 # Machine-readable JSON output for CI or agents
 agents-lint check --json
+# SARIF v2.1.0 output to stdout or to a file while keeping normal stdout
+agents-lint check --sarif
+agents-lint check --sarif-file agents-lint.sarif
 ```
 
 Auto-fix moved or renamed paths:
@@ -63,6 +66,34 @@ jobs:
       - uses: prasiddha/agents-lint@v1
         with:
           max-lines: "300"
+```
+
+### GitHub Code Scanning (SARIF)
+
+Write a SARIF v2.1.0 report with `sarif-file` and upload it with `if: always()` so annotations still appear in the GitHub Security tab when lint errors fail the check step:
+
+```yaml
+name: Lint Agent Instructions (Code Scanning)
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  agents-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prasiddha/agents-lint@v1
+        with:
+          max-lines: "300"
+          sarif-file: "agents-lint.sarif"
+      - uses: github/codeql-action/upload-sarif@v4
+        if: always()
+        with:
+          sarif_file: agents-lint.sarif
 ```
 
 ## Example (Before & After)

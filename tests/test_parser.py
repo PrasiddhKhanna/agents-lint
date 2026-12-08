@@ -83,6 +83,7 @@ def test_parse_repo_agents_md() -> None:
     paths = [r.path for r in refs]
     assert "src/agents_lint/" in paths
     assert "src/agents_lint/discovery.py" in paths
+    assert "src/agents_lint/commands.py" in paths
     assert "src/agents_lint/parser.py" in paths
     assert "src/agents_lint/checker.py" in paths
     assert "src/agents_lint/fixer.py" in paths
@@ -157,4 +158,33 @@ def test_extract_commands_uv_make_and_scripts() -> None:
         CommandRef("make", "build", "make build", 3),
         CommandRef("make", "test", "make test", 3),
         CommandRef("script", "scripts/foo.sh", "./scripts/foo.sh", 3),
+    ]
+
+
+
+def test_extract_commands_uv_flags_and_python_m() -> None:
+    md = (
+        "Run `uv run --from ruff --with pytest --python 3.11 --project . --package app ruff check`.\n"
+        "Skip `uv run python -m mypkg.cli` and `uv run python3 -u -m http.server`.\n"
+        "Keep `uv run -p 3.11 python scripts/task.py`.\n"
+    )
+    assert extract_commands(md) == [
+        CommandRef("uv", "ruff", "uv run ruff", 1),
+        CommandRef("script", "scripts/task.py", "uv run scripts/task.py", 3),
+    ]
+
+
+def test_extract_commands_workspace_filters() -> None:
+    md = (
+        "Build `pnpm --filter web build`, `pnpm --filter @scope/app dev`, and `pnpm -F web run test`.\n"
+        "Lint `pnpm --filter=web lint`, `yarn workspace web build`, and `npm --filter api run build`.\n"
+        "Skip `pnpm --filter web install` and `yarn workspace web add lodash`.\n"
+    )
+    assert extract_commands(md) == [
+        CommandRef("npm", "build", "pnpm --filter web build", 1, "web"),
+        CommandRef("npm", "dev", "pnpm --filter @scope/app dev", 1, "@scope/app"),
+        CommandRef("npm", "test", "pnpm --filter web run test", 1, "web"),
+        CommandRef("npm", "lint", "pnpm --filter web lint", 2, "web"),
+        CommandRef("npm", "build", "yarn workspace web build", 2, "web"),
+        CommandRef("npm", "build", "npm --filter api run build", 2, "api"),
     ]

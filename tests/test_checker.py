@@ -317,3 +317,80 @@ def test_cli_check_json_output(
     for diag in failed["diagnostics"]:
         assert set(diag) == {"file", "line", "severity", "code", "message"}
     assert [d["code"] for d in failed["diagnostics"]] == ["context-bloat", "dead-path", "stale-command"]
+
+
+
+def test_stale_command_uv_dev_dependencies_and_python_m(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.uv]\ndev-dependencies = ["ruff", "pytest"]\n\n'
+        '[project.scripts]\nmycli = "mypkg.cli:main"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "AGENTS.md").write_text(
+        "Pass: `uv run --with ruff ruff check`, `uv run pytest -k 'not slow'`, `uv run python -m mypkg.cli`, `uv run mycli`.\n"
+        "Fail: `uv run ghost`.\n",
+        encoding="utf-8",
+    )
+    assert [d.format(tmp_path) for d in check_repo(tmp_path)] == [
+        "AGENTS.md:2: error[stale-command]: 'uv run ghost' target 'ghost' not found",
+    ]
+
+
+def test_stale_command_monorepo_workspaces(tmp_path: Path) -> None:
+    # Without workspace config, workspace-filtered commands are skipped cleanly
+    (tmp_path / "package.json").write_text(json.dumps({"name": "root", "scripts": {"lint": "eslint ."}}), encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text(
+        "Unconfigured: `pnpm --filter web build`, `yarn workspace web build`, `pnpm --filter webb build`.\n",
+        encoding="utf-8",
+    )
+    assert check_repo(tmp_path) == []
+
+    # With package.json workspaces configured, validate workspace package & script
+    web_dir = tmp_path / "packages" / "web"
+    web_dir.mkdir(parents=True)
+    (web_dir / "package.json").write_text(json.dumps({"name": "@scope/web", "scripts": {"build": "vite build"}}), encoding="utf-8")
+    (tmp_path / "package.json").write_text(json.dumps({"name": "root", "workspaces": ["packages/*"]}), encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text(
+        "Pass: `pnpm --filter web build`, `pnpm --filter @scope/web build`, `yarn workspace web build`.\n"
+        "Fail: `pnpm --filter webb build` and `pnpm --filter web missing`.\n",
+        encoding="utf-8",
+    )
+    assert [d.format(tmp_path) for d in check_repo(tmp_path)] == [
+        "AGENTS.md:2: error[stale-command]: 'pnpm --filter webb build' target 'build' not found",
+        "AGENTS.md:2: error[stale-command]: 'pnpm --filter web missing' target 'missing' not found",
+    ]
+
+    # With pnpm-workspace.yaml configured (and negation), validate apps/*
+    (tmp_path / "package.json").write_text(json.dumps({"name": "root"}), encoding="utf-8")
+    (tmp_path / "pnpm-workspace.yaml").write_text("packages:\n  - 'apps/*'\n  - '!apps/ignored'\n", encoding="utf-8")
+    app_dir = tmp_path / "apps" / "api"
+    ignored_dir = tmp_path / "apps" / "ignored"
+    app_dir.mkdir(parents=True)
+    ignored_dir.mkdir(parents=True)
+    (app_dir / "package.json").write_text(json.dumps({"name": "api", "scripts": {"dev": "tsx watch"}}), encoding="utf-8")
+    (ignored_dir / "package.json").write_text(json.dumps({"name": "ignored", "scripts": {"dev": "nope"}}), encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text(
+        "Pass: `pnpm --filter api dev`.\nFail: `pnpm --filter ignored dev`.\n",
+        encoding="utf-8",
+    )
+    assert [d.format(tmp_path) for d in check_repo(tmp_path)] == [
+        "AGENTS.md:2: error[stale-command]: 'pnpm --filter ignored dev' target 'dev' not found",
+    ]
+
+
+def test_stale_command_makefile_includes_and_cycles(tmp_path: Path) -> None:
+    inc_dir = tmp_path / "make-includes"
+    inc_dir.mkdir()
+    (inc_dir / "extra.mk").write_text("-include cycle.mk\ndeploy:\n\techo deploy\n", encoding="utf-8")
+    (inc_dir / "cycle.mk").write_text("include extra.mk\nfmt:\n\techo fmt\n", encoding="utf-8")
+    (tmp_path / "Makefile").write_text(
+        "include make-includes/extra.mk\n-include make-includes/*.mk\n-include missing.mk\nbuild:\n\techo build\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "AGENTS.md").write_text(
+        "Pass: `make build`, `make deploy`, `make fmt`.\nFail: `make nonexistent`.\n",
+        encoding="utf-8",
+    )
+    assert [d.format(tmp_path) for d in check_repo(tmp_path)] == [
+        "AGENTS.md:2: error[stale-command]: 'make nonexistent' target 'nonexistent' not found",
+    ]
