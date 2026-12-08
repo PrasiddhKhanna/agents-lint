@@ -1,5 +1,6 @@
 """Tests for agents_lint.checker and agents_lint.cli."""
 
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -158,3 +159,161 @@ def test_cli_init_hook_lifecycle(
     assert updated.startswith("#!/bin/sh\necho existing\n")
     assert "agents-lint check" in updated
     assert "python -m agents_lint.cli check" in updated
+
+
+
+def test_stale_command_package_json(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text(
+        json.dumps({"scripts": {"build": "vite build", "test": "vitest"}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "AGENTS.md").write_text(
+        "Valid: `npm run build`, `yarn test`, `pnpm build`, `yarn install`.\n"
+        "Stale: `npm run missing`, `yarn lint`, `pnpm deploy`.\n",
+        encoding="utf-8",
+    )
+    assert [d.format(tmp_path) for d in check_repo(tmp_path)] == [
+        "AGENTS.md:2: error[stale-command]: 'npm run missing' target 'missing' not found",
+        "AGENTS.md:2: error[stale-command]: 'yarn lint' target 'lint' not found",
+        "AGENTS.md:2: error[stale-command]: 'pnpm deploy' target 'deploy' not found",
+    ]
+
+
+def test_stale_command_uv_pyproject(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\nversion = "0.1.0"\n'
+        'dependencies = ["my_pkg>=1.0"]\n'
+        '[project.optional-dependencies]\ndocs = ["mkdocs"]\n'
+        '[project.scripts]\nmy-cli = "demo:main"\n'
+        '[tool.uv.scripts]\nfmt = "ruff format"\n'
+        '[dependency-groups]\ndev = ["pytest>=9.0", {include-group = "base"}]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "AGENTS.md").write_text(
+        "Valid: `uv run my-cli`, `uv run fmt`, `uv run my-pkg`, `uv run mkdocs`, `uv run pytest`.\n"
+        "Stale: `uv run missing-tool`.\n",
+        encoding="utf-8",
+    )
+    assert [d.format(tmp_path) for d in check_repo(tmp_path)] == [
+        "AGENTS.md:2: error[stale-command]: 'uv run missing-tool' target 'missing-tool' not found",
+    ]
+
+
+def test_stale_command_makefile_and_scripts(tmp_path: Path) -> None:
+    (tmp_path / "Makefile").write_text(
+        ".PHONY: all clean\nVAR := 1\nbuild test: deps\n\techo ok\nlint:\n\techo lint\n$(OBJ):\n\techo obj\n",
+        encoding="utf-8",
+    )
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "run.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    nested = tmp_path / "packages" / "sub"
+    nested.mkdir(parents=True)
+    (nested / "local.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    (tmp_path / "AGENTS.md").write_text(
+        "Valid: `make build`, `make test`, `make lint`, `./scripts/run.sh`, `uv run scripts/run.sh`.\n"
+        "Stale: `make .PHONY`, `make missing`, `./scripts/missing.sh`.\n",
+        encoding="utf-8",
+    )
+    (nested / "CLAUDE.md").write_text(
+        "Local `./local.sh` and root `make build`.\n",
+        encoding="utf-8",
+    )
+    assert [d.format(tmp_path) for d in check_repo(tmp_path)] == [
+        "AGENTS.md:2: error[stale-command]: 'make .PHONY' target '.PHONY' not found",
+        "AGENTS.md:2: error[stale-command]: 'make missing' target 'missing' not found",
+        "AGENTS.md:2: error[stale-command]: './scripts/missing.sh' does not exist",
+    ]
+
+
+def test_cli_fix_resolves_unique_and_close_matches(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "src" / "utils").mkdir(parents=True)
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "src" / "parser.py").write_text("x = 2\n", encoding="utf-8")
+    (tmp_path / "my_app.py").write_text("x = 3\n", encoding="utf-8")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "guide.md").write_text("# guide\n", encoding="utf-8")
+
+    # Ignored directories must not pollute fix candidates
+    for ignored in (".git", ".venv", "node_modules"):
+        d = tmp_path / ignored
+        d.mkdir()
+        (d / "app.py").write_text("ignored\n", encoding="utf-8")
+        (d / "ghost.py").write_text("ignored\n", encoding="utf-8")
+
+    agents_md = tmp_path / "AGENTS.md"
+    agents_md.write_text(
+        "Keep `my_app.py` and fix `old/app.py:42` and `old/utils/`.\n"
+        "Typo `src/parsr.py` and [guide](old/guide.md#intro).\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    assert main(["fix", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "fixed AGENTS.md:1: 'old/app.py' -> 'src/app.py'" in out
+    assert "fixed AGENTS.md:1: 'old/utils/' -> 'src/utils/'" in out
+    assert "fixed AGENTS.md:2: 'src/parsr.py' -> 'src/parser.py'" in out
+    assert "fixed AGENTS.md:2: 'old/guide.md' -> 'docs/guide.md'" in out
+
+    fixed_text = agents_md.read_text(encoding="utf-8")
+    assert fixed_text == (
+        "Keep `my_app.py` and fix `src/app.py:42` and `src/utils/`.\n"
+        "Typo `src/parser.py` and [guide](docs/guide.md#intro).\n"
+    )
+    assert main(["check", str(tmp_path)]) == 0
+
+
+def test_cli_fix_unresolvable_cases(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "dup.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "mod_a.py").write_text("1\n", encoding="utf-8")
+    (tmp_path / "mod_b.py").write_text("2\n", encoding="utf-8")
+
+    original = "Ambiguous `old/dup.py`, tie `mod_c.py`, glob `docs/*.md`, missing `totally_gone.py`.\n"
+    agents_md = tmp_path / "AGENTS.md"
+    agents_md.write_text(original, encoding="utf-8")
+
+    assert main(["fix", str(tmp_path)]) == 1
+    out = capsys.readouterr().out
+    assert "unresolvable AGENTS.md:1: 'old/dup.py'" in out
+    assert "unresolvable AGENTS.md:1: 'mod_c.py'" in out
+    assert "unresolvable AGENTS.md:1: 'docs/*.md'" in out
+    assert "unresolvable AGENTS.md:1: 'totally_gone.py'" in out
+    assert agents_md.read_text(encoding="utf-8") == original
+
+
+def test_cli_check_json_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "ok.py").write_text("pass\n", encoding="utf-8")
+    agents_md = tmp_path / "AGENTS.md"
+    agents_md.write_text("See `src/ok.py`.\n", encoding="utf-8")
+
+    assert main(["check", "--json", str(tmp_path)]) == 0
+    clean = json.loads(capsys.readouterr().out)
+    assert clean == {"status": "pass", "summary": {"errors": 0, "warnings": 0}, "diagnostics": []}
+
+    agents_md.write_text("See `src/ok.py`.\n" + "line\n" * 3, encoding="utf-8")
+    assert main(["check", "--max-lines", "2", "--json", str(tmp_path)]) == 0
+    warn_only = json.loads(capsys.readouterr().out)
+    assert warn_only["status"] == "pass"
+    assert warn_only["summary"] == {"errors": 0, "warnings": 1}
+
+    agents_md.write_text("Broken `missing.py` and `npm run nope`.\nline\nline\n", encoding="utf-8")
+    assert main(["check", "--max-lines", "2", "--json", str(tmp_path)]) == 1
+    failed = json.loads(capsys.readouterr().out)
+    assert failed["status"] == "fail"
+    assert failed["summary"] == {"errors": 2, "warnings": 1}
+    assert len(failed["diagnostics"]) == 3
+    for diag in failed["diagnostics"]:
+        assert set(diag) == {"file", "line", "severity", "code", "message"}
+    assert [d["code"] for d in failed["diagnostics"]] == ["context-bloat", "dead-path", "stale-command"]

@@ -2,11 +2,11 @@
 
 Deterministic CI drift detection for AI agent instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`, and rule markdown files).
 
-When codebases evolve—files get renamed, modules move, directories split—agent context files silently rot. `agents-lint` catches broken path references (`error[dead-path]`) and oversized instruction files (`warning[context-bloat]`) in milliseconds:
+When codebases evolve—files get renamed, scripts change, modules move—agent context files silently rot. `agents-lint` catches broken path references (`error[dead-path]`), stale script/target invocations (`error[stale-command]`), and oversized instruction files (`warning[context-bloat]`) in milliseconds:
 
-- **Zero LLM tokens:** Pure static analysis of Markdown links, inline code, and path tokens (ignoring fenced code blocks, URLs, flags, and versions).
+- **Zero LLM tokens:** Pure static analysis of Markdown links, inline code, command invocations, and path tokens (ignoring fenced code blocks, URLs, flags, and versions).
 - **Zero runtime dependencies:** Python 3.11+ standard library only.
-- **Fast CI & git hook integration:** Exits `1` on `dead-path` errors, `0` on warnings or clean repos.
+- **Fast CI, auto-fix, & JSON output:** Exits `1` on errors, `0` on warnings or clean repos, auto-fixes moved paths with `agents-lint fix`, and emits structured JSON with `--json`.
 
 ## Quickstart
 
@@ -24,6 +24,14 @@ Check your repository:
 agents-lint check
 # Optional custom bloat threshold (default: 300 lines)
 agents-lint check --max-lines 200
+# Machine-readable JSON output for CI or agents
+agents-lint check --json
+```
+
+Auto-fix moved or renamed paths:
+
+```bash
+agents-lint fix
 ```
 
 Install a git pre-commit hook:
@@ -31,6 +39,12 @@ Install a git pre-commit hook:
 ```bash
 agents-lint init
 ```
+
+## Rules
+
+- `error[dead-path]`: Referenced file, directory, or glob does not exist on disk.
+- `error[stale-command]`: Inline backtick command (`npm run <script>`, `yarn <script>`, `pnpm <script>`, `uv run <script>`, `make <target>`, or `./scripts/...`) is missing from `package.json`, `pyproject.toml`, `Makefile`, or disk.
+- `warning[context-bloat]`: Instruction file exceeds `--max-lines` (default: `300`).
 
 ## GitHub Actions
 
@@ -53,26 +67,35 @@ jobs:
 
 ## Example (Before & After)
 
-Suppose a refactor moved a module, leaving a stale path in `AGENTS.md`:
+Suppose a refactor moved a module and renamed a script, leaving stale references in `AGENTS.md`:
 
 ```console
 $ agents-lint check
 AGENTS.md:11: error[dead-path]: 'src/old_module.py' does not exist
+AGENTS.md:12: error[stale-command]: 'npm run old-lint' target 'old-lint' not found
 $ echo $?
 1
 ```
 
-Update `AGENTS.md` to reference the new module path, then re-run:
+Auto-fix moved paths with `agents-lint fix` (or inspect via `agents-lint check --json`), update any remaining stale command, and re-run:
 
 ```console
-$ agents-lint check
-$ echo $?
-0
+$ agents-lint fix
+fixed AGENTS.md:11: 'src/old_module.py' -> 'src/new_module.py'
+$ agents-lint check --json
+{
+  "status": "pass",
+  "summary": {
+    "errors": 0,
+    "warnings": 0
+  },
+  "diagnostics": []
+}
 ```
 
 ## Agent Skill & Slash-Command Setup
 
-This repository includes [skills/agents-lint/SKILL.md](skills/agents-lint/SKILL.md), which teaches coding agents to run `agents-lint check`, trace moved/renamed files, and repair stale `AGENTS.md` / `CLAUDE.md` references automatically.
+This repository includes [skills/agents-lint/SKILL.md](skills/agents-lint/SKILL.md), which teaches coding agents to run `agents-lint check` (or `--json`), auto-repair moved paths with `agents-lint fix`, and fix stale command references automatically.
 
 **Antigravity** (copy into your project's Antigravity skills directory):
 

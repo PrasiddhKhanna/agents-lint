@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from agents_lint.discovery import discover_agent_files
-from agents_lint.parser import PathRef, extract_paths, parse_file
+from agents_lint.parser import CommandRef, PathRef, extract_commands, extract_paths, parse_file
 
 
 def test_extracts_paths_and_line_numbers() -> None:
@@ -85,6 +85,7 @@ def test_parse_repo_agents_md() -> None:
     assert "src/agents_lint/discovery.py" in paths
     assert "src/agents_lint/parser.py" in paths
     assert "src/agents_lint/checker.py" in paths
+    assert "src/agents_lint/fixer.py" in paths
     assert "src/agents_lint/cli.py" in paths
     assert "tests/" in paths
     assert "3.11+" not in paths
@@ -118,3 +119,42 @@ def test_discover_agent_files(tmp_path: Path) -> None:
     )
     assert found == expected
     assert discover_agent_files(tmp_path / "missing") == []
+
+
+
+def test_extract_commands_package_managers() -> None:
+    md = (
+        "Run `npm run build` or `npm run-script lint -- --fix` and `npm install`.\n"
+        "Use `yarn test`, `yarn run dev`, `yarn install`, and `yarn add lodash`.\n"
+        "Use `pnpm format`, `pnpm run check`, `pnpm dlx prettier`, and `pnpm exec vitest`.\n"
+    )
+    assert extract_commands(md) == [
+        CommandRef("npm", "build", "npm run build", 1),
+        CommandRef("npm", "lint", "npm run lint", 1),
+        CommandRef("npm", "test", "yarn test", 2),
+        CommandRef("npm", "dev", "yarn run dev", 2),
+        CommandRef("npm", "format", "pnpm format", 3),
+        CommandRef("npm", "check", "pnpm run check", 3),
+    ]
+
+
+def test_extract_commands_uv_make_and_scripts() -> None:
+    md = (
+        "Run `uv run pytest` or `uv run --with ruff ruff`.\n"
+        "Run `uv run -p 3.11 python scripts/task.py` or `uv run ./bin/tool.sh`.\n"
+        "Run `make build`, `make -C sub ENV=prod test`, `make test`, and `./scripts/foo.sh --dry-run`.\n"
+        "Line ref `./src/app.py:42` is not a command.\n"
+        "```bash\n"
+        "`npm run fake`\n"
+        "./scripts/ignored.sh\n"
+        "```\n"
+    )
+    assert extract_commands(md) == [
+        CommandRef("uv", "pytest", "uv run pytest", 1),
+        CommandRef("uv", "ruff", "uv run ruff", 1),
+        CommandRef("script", "scripts/task.py", "uv run scripts/task.py", 2),
+        CommandRef("script", "bin/tool.sh", "uv run ./bin/tool.sh", 2),
+        CommandRef("make", "build", "make build", 3),
+        CommandRef("make", "test", "make test", 3),
+        CommandRef("script", "scripts/foo.sh", "./scripts/foo.sh", 3),
+    ]
